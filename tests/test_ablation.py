@@ -3,6 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import os
+import subprocess
+import sys
+import time
+import threading
+from pathlib import Path
 
 import pytest
 
@@ -184,6 +190,134 @@ def test_resume_skips_completed_key(task, tmp_path, monkeypatch):
     called.clear()
     ablation.run_ablation([task], FakeModel(), tmp_path, duplications=1)
     assert called == []
+
+
+def test_parallel_results_and_resume(task, tmp_path, monkeypatch):
+    # Force 16 overlapping jobs, complete out of order, and retry only one failure.
+    barrier = threading.Barrier(16, timeout=10)
+    lock = threading.Lock()
+    called = []
+    active = peak = 0
+    failed_key = (0, "share")
+
+    def parallel_run(task, model, dup, seed, trajectory, prompts):
+        nonlocal active, peak
+        with lock:
+            called.append((dup, trajectory))
+            first_batch = len(called) <= 16
+            active += 1
+            peak = max(peak, active)
+        try:
+            if first_batch:
+                barrier.wait()
+            if (dup, trajectory) == failed_key:
+                raise ValueError("interrupted request")
+            return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(ablation, "run_trajectory", parallel_run)
+    with pytest.raises(RuntimeError, match="1 trajectories failed"):
+        ablation.run_ablation([task], FakeModel(), tmp_path, duplications=4, max_workers=16)
+    output = tmp_path / "fake.jsonl"
+    saved = output.read_bytes()
+    keys = {(r["dup"], r["trajectory"]) for r in map(json.loads, saved.splitlines())}
+    assert peak == 16
+    assert len(keys) == len(saved.splitlines()) == 19
+    assert failed_key not in keys
+    called.clear()
+
+    def resume(task, model, dup, seed, trajectory, prompts):
+        called.append((dup, trajectory))
+        return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+
+    monkeypatch.setattr(ablation, "run_trajectory", resume)
+    ablation.run_ablation([task], FakeModel(), tmp_path, duplications=4, max_workers=16)
+    assert called == [failed_key]
+    assert output.read_bytes().startswith(saved)
+    assert len(output.read_text().splitlines()) == 20
+
+
+def test_killed_process_resumes_remaining_trajectories(task, tmp_path, monkeypatch):
+    """Kill a worker during its second trajectory, then resume with the same config."""
+    script = '''
+import sys, time
+from pathlib import Path
+import hiddenbench.ablation as a
+from hiddenbench.benchmark import BenchmarkTask
+class Model:
+    model_name = "fake"
+task = BenchmarkTask(id=1, name="tiny", description="Choose an option.",
+    shared_information=["Shared fact."], hidden_information=["Hidden A.", "Hidden B."],
+    possible_answers=["A", "B"], correct_answer="A")
+def run(task, model, dup, seed, trajectory, prompts):
+    if trajectory == "share":
+        Path(sys.argv[1], "in_progress").touch()
+        time.sleep(60)
+    return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+a.run_trajectory = run
+a.run_ablation([task], Model(), sys.argv[1], duplications=1)
+'''
+    env = dict(os.environ, PYTHONPATH=str(Path(ablation.__file__).resolve().parents[1]))
+    process = subprocess.Popen([sys.executable, "-c", script, str(tmp_path)], env=env)
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp_path / "in_progress").exists() and process.poll() is None:
+            assert time.monotonic() < deadline, "Child did not reach the second trajectory"
+            time.sleep(0.02)
+        assert (tmp_path / "in_progress").exists()
+        process.kill()  # SIGKILL cannot run cleanup handlers.
+        process.wait(timeout=5)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+    output = tmp_path / "fake.jsonl"
+    saved = output.read_bytes()
+    assert [json.loads(line)["trajectory"] for line in saved.splitlines()] == ["free"]
+    called = []
+
+    def resume(task, model, dup, seed, trajectory, prompts):
+        called.append(trajectory)
+        return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+
+    monkeypatch.setattr(ablation, "run_trajectory", resume)
+    ablation.run_ablation([task], FakeModel(), tmp_path, duplications=1)
+    assert called == ["share", "dissent", "both", "full"]
+    assert output.read_bytes().startswith(saved)
+    assert len(output.read_text().splitlines()) == 5
+
+
+def test_resume_recovers_partial_result(task, tmp_path, monkeypatch):
+    calls = []
+
+    def run(task, model, dup, seed, trajectory, prompts):
+        calls.append(trajectory)
+        if trajectory == "share":
+            raise KeyboardInterrupt
+        return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+
+    monkeypatch.setattr(ablation, "run_trajectory", run)
+    with pytest.raises(KeyboardInterrupt):
+        ablation.run_ablation([task], FakeModel(), tmp_path, duplications=1)
+    output = tmp_path / "fake.jsonl"
+    saved = output.read_bytes()
+    tail = b'{"task_id":1,"dup":0,"trajectory":"share","text":"\xe4\xb8'
+    with output.open("ab") as handle:
+        handle.write(tail)
+    calls.clear()
+
+    def resume(task, model, dup, seed, trajectory, prompts):
+        calls.append(trajectory)
+        return {"task_id": task.id, "dup": dup, "trajectory": trajectory}
+
+    monkeypatch.setattr(ablation, "run_trajectory", resume)
+    ablation.run_ablation([task], FakeModel(), tmp_path, duplications=1)
+    assert calls == ["share", "dissent", "both", "full"]
+    assert output.read_bytes().startswith(saved)
+    assert len(output.read_text().splitlines()) == 5
+    assert next(tmp_path.glob("fake.jsonl.*.partial")).read_bytes() == tail
 
 
 def test_ablation_refuses_changed_settings(task, tmp_path, monkeypatch):

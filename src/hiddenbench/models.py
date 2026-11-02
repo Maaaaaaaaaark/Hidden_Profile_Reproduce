@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from dotenv import load_dotenv
+from hiddenbench.jsonl import repair_incomplete_tail
 
 
 Message = dict[str, str]
@@ -140,6 +141,7 @@ class OpenAICompatibleClient:
         self.usage_log_path = Path(audit_path) if audit_path else None
         if self.usage_log_path:
             self.usage_log_path.parent.mkdir(parents=True, exist_ok=True)
+            repair_incomplete_tail(self.usage_log_path)
         self._usage_lock = threading.Lock()
 
     def _log_call(self, attempt: int, started: float, **fields: Any) -> None:

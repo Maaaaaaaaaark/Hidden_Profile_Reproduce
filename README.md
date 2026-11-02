@@ -93,6 +93,10 @@ For the DeepSeek API cluster run, follow the CPU-only smoke instructions in
 the 15-round baseline and Full pre, resume, and a per-call usage log.
 Use a new output directory; do not mix it with earlier results.
 
+For the second model, `Qwen/Qwen3.5-27B-FP8`, use the
+[L40S cluster instructions](docs/qwen35_cluster.md). The local vLLM script runs
+the same ablation and resumes completed trajectories after resubmission.
+
 Run the full-profile comparison:
 
 ```bash

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import traceback
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from hiddenbench.benchmark import BenchmarkTask
+from hiddenbench.jsonl import repair_incomplete_tail
 from hiddenbench.models import ModelClient
 from hiddenbench.prompts import PromptSet, load_prompts, render_prompt
 from hiddenbench.simulator import (
@@ -175,6 +177,7 @@ def run_trajectory(
 def _completed_keys(output_path: Path) -> set[tuple[str, int, str]]:
     if not output_path.exists():
         return set()
+    repair_incomplete_tail(output_path)
     completed = set()
     with output_path.open("r", encoding="utf-8") as handle:
         for line in handle:
@@ -219,6 +222,7 @@ def run_ablation(
     else:
         manifest_path.write_text(json.dumps(configuration, indent=2, ensure_ascii=False))
     completed_keys = _completed_keys(output_path)
+    repair_incomplete_tail(failure_path)
     jobs = [
         (task_index, duplication_index, task, trajectory)
         for task_index, task in enumerate(benchmark)
@@ -227,6 +231,7 @@ def run_ablation(
         for trajectory in TRAJECTORIES
         if (str(task.id), duplication_index, trajectory) not in completed_keys
     ]
+    print(f"Resume: {len(completed_keys)} saved trajectories; {len(jobs)} remaining", flush=True)
 
     def run_job(job: tuple[int, int, BenchmarkTask, str]):
         task_index, duplication_index, task, trajectory = job
@@ -245,6 +250,8 @@ def run_ablation(
         if failure is None:
             with output_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(result, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
         else:
             failures.append(key)
             with failure_path.open("a", encoding="utf-8") as handle:

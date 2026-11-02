@@ -12,6 +12,7 @@ This implementation follows the repository's existing agent, voting, fact-alloca
 ## API runtime
 
 - Completed trajectories are appended to `<model>.jsonl`; restarting the identical command skips them, and an interrupted trajectory restarts from its beginning.
+- Completed results are flushed and fsynced. An interrupted, unterminated final JSONL record is backed up to `.partial` and removed on resume; a complete record missing only its newline is retained. This also applies to call/failure log tails.
 - The manifest pins model/API settings, selected tasks, duplications, seed and prompts. Changed settings require a new output directory.
 - Failed jobs go to `failures.jsonl` and make the process exit nonzero. Analysis rejects incomplete or duplicate trajectory sets.
 - Each API attempt appends one line (status, returned model, finish reason, token usage; no message content) to `<model>.calls.jsonl`. SDK retries are disabled; `--max-retries` is the only retry layer. No API keys are logged.
@@ -67,3 +68,11 @@ do not launch two jobs into the same directory simultaneously. `--max-tokens`
 is a per-request bound, not a dollar-spending cap.
 
 Run `scripts/analyze_ablation.py` on the output directory for the accuracy tables. Reconcile spending with the platform's usage page.
+
+## Qwen local cluster run
+
+The second model is `Qwen/Qwen3.5-27B-FP8` on one L40S 48GB. It reuses this
+protocol with non-thinking generation, temperature 0.7 and max_tokens 1024.
+The local GPU run uses up to 16 concurrent independent trajectories and a 65536
+token context limit; within-trajectory discussion order is unchanged. Local sampling defaults are explicitly recorded rather
+than inherited from the checkpoint. See [setup, submission and resume instructions](qwen35_cluster.md).
