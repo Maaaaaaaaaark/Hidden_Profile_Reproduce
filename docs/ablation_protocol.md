@@ -76,3 +76,18 @@ protocol with non-thinking generation, temperature 0.7 and max_tokens 1024.
 The local GPU run uses up to 16 concurrent independent trajectories and a 65536
 token context limit; within-trajectory discussion order is unchanged. Local sampling defaults are explicitly recorded rather
 than inherited from the checkpoint. See [setup, submission and resume instructions](qwen35_cluster.md).
+
+## Gemma 4 local cluster run
+
+The third model is `google/gemma-4-E4B-it`, BF16 and text-only, on one RTX 3090
+24GB. It uses the same prompts, five trajectories, A0–A7/Full pre scoring,
+65 tasks and ten duplications. Thinking is disabled; max_tokens is 1024.
+Temperature 1.0, top-p 0.95 and top-k 64 follow Google's published generation
+defaults and are explicitly sent for every Gemma condition, including Full pre.
+Other sampler settings remain neutral. This differs from DeepSeek/Qwen and must
+be reported; it is not a claim of optimal HiddenBench settings or the paper's
+original sampling configuration.
+The default is eight concurrent trajectories and a 32768-token context limit.
+These serving limits must be checked in smoke/pilot on the actual GPU; they do
+not imply eight full-length sequences fit in memory. No automatic truncation
+or quantization is applied. See [Gemma setup and resume](gemma4_cluster.md).

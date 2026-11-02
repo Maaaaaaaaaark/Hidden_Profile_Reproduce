@@ -97,6 +97,10 @@ For the second model, `Qwen/Qwen3.5-27B-FP8`, use the
 [L40S cluster instructions](docs/qwen35_cluster.md). The local vLLM script runs
 the same ablation and resumes completed trajectories after resubmission.
 
+For the third model, `google/gemma-4-E4B-it`, follow the
+[RTX 3090 cluster instructions](docs/gemma4_cluster.md). It has a separate job,
+port and result directory, so it can run alongside Qwen on a different GPU.
+
 Run the full-profile comparison:
 
 ```bash

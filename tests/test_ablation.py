@@ -339,6 +339,7 @@ def test_ablation_failed_jobs_are_not_reported_as_success(task, tmp_path, monkey
 @pytest.mark.parametrize('model_name', [
     'meta-llama/Llama-4-Scout-17B-16E-Instruct',
     'Qwen/Qwen3.5-397B-A17B',
+    'google/gemma-4-E4B-it',
     'provider/organization/model',
 ])
 def test_slash_model_names_write_flat_results_and_resume(task, tmp_path, monkeypatch, model_name):
