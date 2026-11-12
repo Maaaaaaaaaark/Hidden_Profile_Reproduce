@@ -4,6 +4,8 @@ import json
 import os
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -12,6 +14,22 @@ from hiddenbench.jsonl import repair_incomplete_tail
 
 
 Message = dict[str, str]
+
+
+_USAGE_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar(
+    "hiddenbench_usage_context", default=None
+)
+
+
+@contextmanager
+def capture_usage(**labels: Any):
+    """Attach stable run labels to calls and retain their exact returned usage."""
+    tracker: dict[str, Any] = {"labels": dict(labels), "events": []}
+    token = _USAGE_CONTEXT.set(tracker)
+    try:
+        yield tracker
+    finally:
+        _USAGE_CONTEXT.reset(token)
 
 
 class ModelClient(Protocol):
@@ -145,14 +163,18 @@ class OpenAICompatibleClient:
         self._usage_lock = threading.Lock()
 
     def _log_call(self, attempt: int, started: float, **fields: Any) -> None:
-        if self.usage_log_path is None:
-            return
+        tracker = _USAGE_CONTEXT.get()
         event = {
             "requested_model": self.model_name,
             "attempt": attempt + 1,
             "elapsed_s": time.monotonic() - started,
+            **(tracker["labels"] if tracker is not None else {}),
             **fields,
         }
+        if tracker is not None:
+            tracker["events"].append(event)
+        if self.usage_log_path is None:
+            return
         with self._usage_lock, self.usage_log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event, ensure_ascii=False) + "\n")
 
