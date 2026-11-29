@@ -254,6 +254,17 @@ class AuditTests(unittest.TestCase):
             self.assertFalse((root/'failures/annotations_opaque.json').exists())
             self.assertEqual(len(calls), 3)  # inventory, invalid audit, repaired audit
 
+    def test_annotation_reports_all_mechanical_errors_together(self):
+        packet, inv, answer = valid_annotation()
+        answer['public_facts'][0]['label'] = 'partial'
+        answer['public_facts'][0]['events'] = []
+        answer['recipients'][0]['facts'][0]['recoverable'] = 'no'
+        with self.assertRaises(ValueError) as caught:
+            validate.annotation(answer, packet, inv)
+        message = str(caught.exception)
+        self.assertIn('partial label/flag mismatch', message)
+        self.assertIn('intact local original fact is recoverable', message)
+
 
 if __name__ == '__main__':
     unittest.main()
