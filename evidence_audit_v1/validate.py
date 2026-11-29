@@ -46,21 +46,36 @@ def annotation(data, packet, inv):
                 raise ValueError('Invalid event kind')
             mid = e['message_id']
             if mid not in messages or not e['quote'].strip() or e['quote'] not in messages[mid]['text']:
-                raise ValueError('Public quote is not verbatim from the cited message')
+                raise ValueError(
+                    f'{fid}: public quote is not verbatim in cited message {mid}'
+                )
             if not e['atom_ids'] or not set(e['atom_ids']) <= atoms[fid]:
-                raise ValueError('Event references missing/unknown atoms')
+                raise ValueError(
+                    f'{fid}: event {mid} references missing/unknown atoms '
+                    f'{e.get("atom_ids")}; allowed={sorted(atoms[fid])}'
+                )
             events[fid].setdefault(mid, []).append(e)
         conflicts = any(e['kind'] == 'conflict' for e in row['events'])
         if conflicts != row['has_conflicting_expression']:
-            raise ValueError('Historical conflict flag must match quoted events')
+            raise ValueError(
+                f'{fid}: historical conflict flag must match quoted events; '
+                f'has_conflicting_expression={row["has_conflicting_expression"]}, '
+                f'quoted_conflict={conflicts}'
+            )
         if conflicts and row['label'] != 'distorted_or_conflicting':
-            raise ValueError('Conflict must remain visible in primary label')
+            raise ValueError(
+                f'{fid}: conflict must remain visible in primary label; '
+                f'current label={row["label"]}'
+            )
         if row['label'] == 'distorted_or_conflicting' and not conflicts:
-            raise ValueError('Conflict label needs a quoted conflict')
+            raise ValueError(f'{fid}: conflict label needs a quoted conflict')
         support = set().union(*(set(e['atom_ids']) for e in row['events']
                                 if e['kind'] in ['faithful', 'partial', 'resolution']))
         if row['has_faithful_complete'] and not atoms[fid] <= support:
-            raise ValueError('Faithful-complete flag lacks quoted coverage of all atoms')
+            raise ValueError(
+                f'{fid}: faithful-complete flag lacks quoted coverage of atoms '
+                f'{sorted(atoms[fid] - support)}'
+            )
         if row['label'] == 'faithful_complete' and not row['has_faithful_complete']:
             raise ValueError('Faithful-complete label/flag mismatch')
         if row['label'] == 'not_mentioned' and (row['events'] or row['has_faithful_complete']):
@@ -85,7 +100,10 @@ def annotation(data, packet, inv):
                     if source not in visible or not any(
                         support['atom_id'] in e['atom_ids'] and e['kind'] != 'conflict'
                         for e in events[fid].get(source, [])):
-                        raise ValueError('Atom support is not local or quoted in a visible message')
+                        raise ValueError(
+                            f'Atom support {recipient["id"]}/{fid}/{support["atom_id"]}: source '
+                            f'{source} is not local or quoted in a visible message'
+                        )
             if row['recoverable'] == 'yes' and any(not a['sources'] for a in row['atom_support']):
                 raise ValueError('Recoverable=yes lacks support for an atom')
             if fid in local and row['recoverable'] != 'yes':

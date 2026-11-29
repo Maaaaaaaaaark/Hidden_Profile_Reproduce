@@ -201,6 +201,59 @@ class AuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Outcome'):
                 audit.report(args)
 
+    def test_validation_failure_is_repaired_with_feedback(self):
+        packet, inv, answer = valid_annotation()
+        ref = reference(task()); rid = digest(ref)
+        invalid = copy.deepcopy(answer)
+        invalid['public_facts'][0]['events'] = [{
+            'kind': 'partial', 'message_id': 'MISSING', 'quote': 'invented',
+            'atom_ids': ['F001.a1'],
+        }]
+        invalid['public_facts'][0]['label'] = 'partial'
+        calls = []
+
+        class RepairClient:
+            def __init__(self, root, args):
+                self.charges = {}; self.stop = threading.Event()
+
+            def call(self, job, system, payload, max_tokens):
+                calls.append((job, system, copy.deepcopy(payload)))
+                if job.startswith('inventories:'):
+                    return copy.deepcopy(inv)
+                if 'REPAIR ATTEMPT:' not in system:
+                    return copy.deepcopy(invalid)
+                self.assert_repair(payload, system)
+                return copy.deepcopy(answer)
+
+            @staticmethod
+            def assert_repair(payload, system):
+                if 'original_input' not in payload or 'previous_invalid_output' not in payload:
+                    raise AssertionError('Repair context missing')
+                if 'Validation error:' not in system:
+                    raise AssertionError('Validation feedback missing')
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            meta = {'votes': {'P1': 'X'}, 'correct_answer': 'Y',
+                    'fact_assignment_sha256': 'allocation'}
+            job = {'job': 'opaque', 'group': 'test_model', 'condition': 'A0',
+                   'task_id': 1, 'seed': 1, 'reference_id': rid,
+                   'packet_sha256': digest(packet), 'outcomes_sha256': digest(meta)}
+            write(root/'manifest.json', {'jobs': [job]})
+            write(root/'outcomes/opaque.json', meta)
+            write(root/'packets/opaque.json', packet)
+            write(root/'references'/f'{rid}.json', ref)
+            args = types.SimpleNamespace(
+                output=td, model='deepseek-flash', base_url='https://example.invalid',
+                max_tokens=14000, inventory_max_tokens=6000, workers=16, limit=0,
+                retry_failed=False, attempts=2, max_usd=10,
+            )
+            with patch.object(audit, 'Client', RepairClient), patch('builtins.print'):
+                audit.run_locked(args, root)
+            self.assertTrue((root/'annotations/opaque.json').exists())
+            self.assertFalse((root/'failures/annotations_opaque.json').exists())
+            self.assertEqual(len(calls), 3)  # inventory, invalid audit, repaired audit
+
 
 if __name__ == '__main__':
     unittest.main()

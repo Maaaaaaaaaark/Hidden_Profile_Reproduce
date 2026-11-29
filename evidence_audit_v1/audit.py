@@ -90,12 +90,18 @@ def run_locked(args, out):
             return {'job': key, 'kind': kind, 'status': 'cached'}
         if failure.exists() and not args.retry_failed:
             return {'job': key, 'kind': kind, 'status': 'previous_failure_use_retry_failed'}
+        request_payload = payload
+        request_system = system
+        answer = None
         for attempt in range(args.attempts):
             try:
-                answer = client.call(f'{kind}:{key}', system, payload, max_tokens)
+                answer = client.call(f'{kind}:{key}', request_system, request_payload, max_tokens)
                 answer = check(answer)
                 write(target, {'binding': binding, 'fingerprint': sig, 'annotation': answer,
                                'status': 'llm_source_validated_semantics_unverified'})
+                # A failed first attempt may have left a diagnostic record. Once a
+                # later repair validates, it is no longer an unresolved job failure.
+                failure.unlink(missing_ok=True)
                 return {'job': key, 'kind': kind, 'status': 'complete'}
             except BudgetStop as exc:
                 client.stop.set()
@@ -106,6 +112,24 @@ def run_locked(args, out):
                 if client.stop.is_set():
                     return {'job': key, 'kind': kind, 'status': 'stopped', 'reason': str(exc)[:100]}
                 if attempt + 1 < args.attempts:
+                    # Repeating an identical temperature-zero request is not a repair.
+                    # Give the judge its invalid JSON and the mechanical validation
+                    # error, while retaining the original outcome-blind input.
+                    if answer is not None:
+                        request_payload = {
+                            'original_input': payload,
+                            'previous_invalid_output': answer,
+                        }
+                        request_system = system + (
+                            '\n\nREPAIR ATTEMPT:\n'
+                            'The previous JSON failed mechanical validation.\n'
+                            f'Validation error: {exc}\n'
+                            'Return the complete corrected JSON object, not a patch. '
+                            'Preserve every required fact, recipient, and atom exactly once. '
+                            'Use only IDs present in the original input and exact contiguous '
+                            'quotes from the cited source. Do not repeat the same validation '
+                            'inconsistency.'
+                        )
                     time.sleep(min(8, 2 ** (attempt + 1)))
         return {'job': key, 'kind': kind, 'status': 'failed'}
 
